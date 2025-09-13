@@ -99,7 +99,7 @@ export function TaskList() {
             aria-label="New task input"
           />
           <Button type="submit" size="icon" aria-label="Add new task">
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" suppressHydrationWarning />
           </Button>
         </form>
         
@@ -139,7 +139,7 @@ export function TaskList() {
                   className="text-muted-foreground hover:text-destructive h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity"
                   aria-label={`Delete task: ${task.text}`}
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" suppressHydrationWarning />
                 </Button>
               </li>
             ))}
