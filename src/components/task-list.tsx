@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, FormEvent } from "react";
+import { useState, useEffect, FormEvent, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -12,7 +12,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
-import { Plus, Trash2, CalendarIcon, Sparkles } from "lucide-react";
+import { Plus, Trash2, CalendarIcon, Sparkles, GitMerge, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   Select,
@@ -25,6 +25,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar } from "@/components/ui/calendar";
 import { format } from "date-fns";
 import { suggestTasks } from "@/ai/flows/suggest-tasks-flow";
+import { breakdownTask } from "@/ai/flows/breakdown-task-flow";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 
 type Priority = "Low" | "Medium" | "High" | "None";
 
@@ -34,6 +43,7 @@ interface Task {
   completed: boolean;
   priority: Priority;
   dueDate?: Date;
+  category?: string;
 }
 
 const LOCAL_STORAGE_KEY = "taskmaster.tasks";
@@ -48,12 +58,18 @@ const priorityColors: Record<Priority, string> = {
 export function TaskList() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [newTask, setNewTask] = useState("");
+  const [newCategory, setNewCategory] = useState("");
   const [isClient, setIsClient] = useState(false);
   const [sort, setSort] = useState<"priority" | "dueDate" | "default">("default");
-  
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+
   const [aiGoal, setAiGoal] = useState("");
   const [suggestedTasks, setSuggestedTasks] = useState<string[]>([]);
   const [isSuggesting, setIsSuggesting] = useState(false);
+
+  const [breakingDownTask, setBreakingDownTask] = useState<Task | null>(null);
+  const [subtaskSuggestions, setSubtaskSuggestions] = useState<string[]>([]);
+  const [isBreakingDown, setIsBreakingDown] = useState(false);
 
   useEffect(() => {
     setIsClient(true);
@@ -106,9 +122,11 @@ export function TaskList() {
       text: text,
       completed: false,
       priority: "None",
+      category: breakingDownTask?.category,
     };
     setTasks([task, ...tasks]);
     setSuggestedTasks(suggestedTasks.filter((t) => t !== text));
+    setSubtaskSuggestions(subtaskSuggestions.filter((t) => t !== text));
   }
 
   const handleAddTask = (e: FormEvent) => {
@@ -119,9 +137,11 @@ export function TaskList() {
       text: newTask.trim(),
       completed: false,
       priority: "None",
+      category: newCategory.trim() || undefined,
     };
     setTasks([task, ...tasks]);
     setNewTask("");
+    setNewCategory("");
   };
 
   const handleToggleComplete = (id: number) => {
@@ -147,21 +167,52 @@ export function TaskList() {
       tasks.map((task) => (task.id === id ? { ...task, dueDate } : task))
     );
   };
-
-  const sortedTasks = [...tasks].sort((a, b) => {
-    if(sort === "priority") {
-      const priorityOrder: Record<Priority, number> = { "High": 3, "Medium": 2, "Low": 1, "None": 0 };
-      return priorityOrder[b.priority] - priorityOrder[a.priority];
+  
+  const handleBreakdownTask = async (task: Task) => {
+    setBreakingDownTask(task);
+    setIsBreakingDown(true);
+    setSubtaskSuggestions([]);
+    try {
+      const result = await breakdownTask({ task: task.text });
+      setSubtaskSuggestions(result.subtasks);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsBreakingDown(false);
     }
-    if (sort === 'dueDate') {
-        if (!a.dueDate) return 1;
-        if (!b.dueDate) return -1;
-        return a.dueDate.getTime() - b.dueDate.getTime();
+  };
+
+  const categories = useMemo(() => {
+    const allCategories = tasks.reduce((acc, task) => {
+      if (task.category) {
+        acc.add(task.category);
       }
-    return 0; // default order
-  });
+      return acc;
+    }, new Set<string>());
+    return Array.from(allCategories);
+  }, [tasks]);
+
+  const sortedAndFilteredTasks = [...tasks]
+    .filter(task => categoryFilter === 'all' || task.category === categoryFilter)
+    .sort((a, b) => {
+      if (sort === "priority") {
+        const priorityOrder: Record<Priority, number> = { "High": 3, "Medium": 2, "Low": 1, "None": 0 };
+        if (priorityOrder[b.priority] !== priorityOrder[a.priority]) {
+          return priorityOrder[b.priority] - priorityOrder[a.priority];
+        }
+      }
+      if (sort === 'dueDate') {
+        if (a.dueDate && b.dueDate) {
+          return a.dueDate.getTime() - b.dueDate.getTime();
+        }
+        if (a.dueDate) return -1;
+        if (b.dueDate) return 1;
+      }
+      return b.id - a.id; // Fallback to creation order
+    });
 
   return (
+    <>
     <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
       <Card className="w-full shadow-lg border-2 lg:col-span-2">
         <CardHeader>
@@ -174,19 +225,41 @@ export function TaskList() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleAddTask} className="flex gap-2 mb-4">
-            <Input
-              type="text"
-              value={newTask}
-              onChange={(e) => setNewTask(e.target.value)}
-              placeholder="Add a new task..."
-              aria-label="New task input"
-            />
+            <div className="flex-grow grid grid-cols-3 gap-2">
+              <Input
+                type="text"
+                value={newTask}
+                onChange={(e) => setNewTask(e.target.value)}
+                placeholder="Add a new task..."
+                aria-label="New task input"
+                className="col-span-2"
+              />
+              <Input
+                type="text"
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value)}
+                placeholder="Category (optional)"
+                aria-label="Category input"
+              />
+            </div>
             <Button type="submit" size="icon" aria-label="Add new task">
               <Plus className="h-4 w-4" suppressHydrationWarning />
             </Button>
           </form>
 
-          <div className="flex justify-end my-2">
+          <div className="flex justify-between my-2">
+            <Select onValueChange={setCategoryFilter} defaultValue="all">
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Filter by category" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Categories</SelectItem>
+                {categories.map(cat => (
+                  <SelectItem key={cat} value={cat}>{cat}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
             <Select onValueChange={(value) => setSort(value as any)} defaultValue="default">
               <SelectTrigger className="w-[180px]">
                 <SelectValue placeholder="Sort by" />
@@ -201,9 +274,9 @@ export function TaskList() {
           
           <Separator />
 
-          {sortedTasks.length > 0 ? (
+          {sortedAndFilteredTasks.length > 0 ? (
             <ul className="mt-4 space-y-2">
-              {sortedTasks.map((task) => (
+              {sortedAndFilteredTasks.map((task) => (
                 <li
                   key={task.id}
                   className="flex items-start gap-3 p-2 rounded-md transition-colors hover:bg-accent group"
@@ -228,11 +301,14 @@ export function TaskList() {
                     >
                       {task.text}
                     </label>
-                    {task.dueDate && (
-                       <p className={cn("text-sm", new Date() > task.dueDate && !task.completed ? "text-destructive" : "text-muted-foreground")}>
-                         Due: {format(task.dueDate, "PPP")}
-                       </p>
-                    )}
+                    <div className="flex items-center gap-2 mt-1">
+                      {task.dueDate && (
+                         <p className={cn("text-xs", new Date() > task.dueDate && !task.completed ? "text-destructive" : "text-muted-foreground")}>
+                           Due: {format(task.dueDate, "PPP")}
+                         </p>
+                      )}
+                      {task.category && <Badge variant="secondary">{task.category}</Badge>}
+                    </div>
                   </div>
                   
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -268,6 +344,16 @@ export function TaskList() {
                             />
                         </PopoverContent>
                     </Popover>
+                    
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      onClick={() => handleBreakdownTask(task)}
+                      className="h-8 w-8"
+                      aria-label={`Break down task: ${task.text}`}
+                    >
+                      <GitMerge className="h-4 w-4" />
+                    </Button>
 
                     <Button
                       variant="ghost"
@@ -284,8 +370,8 @@ export function TaskList() {
             </ul>
           ) : (
             <div className="text-center text-muted-foreground py-10">
-              <p className="font-semibold">All tasks completed!</p>
-              <p className="text-sm">Add a new task to get started.</p>
+              <p className="font-semibold">No tasks here!</p>
+              <p className="text-sm">Add a new task or adjust your filters.</p>
             </div>
           )}
         </CardContent>
@@ -333,5 +419,37 @@ export function TaskList() {
         </CardContent>
       </Card>
     </div>
+
+    <Dialog open={!!breakingDownTask} onOpenChange={(open) => !open && setBreakingDownTask(null)}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Breakdown: {breakingDownTask?.text}</DialogTitle>
+          <DialogDescription>
+            Here are some subtasks suggested by AI to help you tackle this task. Add the ones you find helpful.
+          </DialogDescription>
+        </DialogHeader>
+        {isBreakingDown && (
+          <div className="text-center text-muted-foreground py-10">
+            <p>Generating subtasks...</p>
+          </div>
+        )}
+        {subtaskSuggestions.length > 0 && (
+          <ul className="mt-4 space-y-2">
+            {subtaskSuggestions.map((text, index) => (
+              <li key={index} className="flex items-center gap-2 p-2 rounded-md bg-accent/50 group">
+                <span className="flex-1">{text}</span>
+                <Button size="sm" onClick={() => addTaskFromSuggestion(text)} className="opacity-0 group-hover:opacity-100">Add</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {subtaskSuggestions.length === 0 && !isBreakingDown && (
+             <div className="text-center text-muted-foreground py-10">
+                <p>No sub-tasks were generated.</p>
+             </div>
+        )}
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
