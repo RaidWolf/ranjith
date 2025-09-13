@@ -332,7 +332,7 @@ export function TaskList() {
                     <Popover>
                         <PopoverTrigger asChild>
                             <Button variant="outline" size="icon" className="h-8 w-8">
-                                <CalendarIcon className="h-4 w-4" />
+                                <CalendarIcon className="h-4 w-4" suppressHydrationWarning />
                             </Button>
                         </PopoverTrigger>
                         <PopoverContent className="w-auto p-0">
@@ -352,7 +352,7 @@ export function TaskList() {
                       className="h-8 w-8"
                       aria-label={`Break down task: ${task.text}`}
                     >
-                      <GitMerge className="h-4 w-4" />
+                      <GitMerge className="h-4 w-4" suppressHydrationWarning />
                     </Button>
 
                     <Button
@@ -380,7 +380,7 @@ export function TaskList() {
       <Card className="w-full shadow-lg border-2">
         <CardHeader>
           <CardTitle className="font-headline text-2xl text-center flex items-center justify-center gap-2">
-            <Sparkles className="h-6 w-6 text-primary" /> AI Suggestions
+            <Sparkles className="h-6 w-6 text-primary" suppressHydrationWarning /> AI Suggestions
           </CardTitle>
           <CardDescription className="text-center">
             Tell the AI your goal and get task ideas.
@@ -397,7 +397,7 @@ export function TaskList() {
               disabled={isSuggesting}
             />
             <Button type="submit" size="icon" aria-label="Get suggestions" disabled={isSuggesting}>
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-4 w-4" suppressHydrationWarning />
             </Button>
           </form>
           <Separator />
